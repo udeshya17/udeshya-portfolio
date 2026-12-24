@@ -1,11 +1,14 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono, Instrument_Serif, Syne } from "next/font/google";
+import { Archivo, Geist, Geist_Mono, Instrument_Serif } from "next/font/google";
 import { getContent } from "@/lib/content/get";
 import { siteUrl } from "@/lib/og";
 import "./globals.css";
 import "./world.css";
+import "./opening.css";
+import "./skyfall.css";
 
-const syne = Syne({ variable: "--font-syne", subsets: ["latin"], weight: ["500", "600", "700", "800"] });
+// one display family, two voices: its width axis runs from poster-condensed to wide
+const archivo = Archivo({ variable: "--font-archivo", subsets: ["latin"], axes: ["wdth"] });
 const geist = Geist({ variable: "--font-geist", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 const instrument = Instrument_Serif({
@@ -53,7 +56,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export const viewport: Viewport = {
-  themeColor: "#04040a",
+  themeColor: "#03040a",
   colorScheme: "dark",
 };
 
@@ -61,7 +64,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
       lang="en"
-      className={`${syne.variable} ${geist.variable} ${geistMono.variable} ${instrument.variable} antialiased`}
+      className={`${archivo.variable} ${geist.variable} ${geistMono.variable} ${instrument.variable} antialiased`}
       suppressHydrationWarning
     >
       <body className="min-h-dvh">{children}</body>

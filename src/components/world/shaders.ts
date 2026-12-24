@@ -66,16 +66,18 @@ void main(){
   float n = fbm(nq + 1.9 * w);
   float n2 = fbm(nq * 2.1 - w * 1.3 + 4.);
   float band = exp(-pow((pm.y - pm.x * .42 - .1) * 2.1, 2.));
-  vec3 col = vec3(.010, .008, .026);
-  col += vec3(.22, .11, .50) * pow(n, 2.6) * 1.6 * (.3 + band);
-  col += vec3(.04, .32, .48) * pow(n2, 3.) * 1.1 * (.2 + band * .8);
-  col += vec3(.66, .24, .20) * pow(max(w.x * n, 0.), 2.6) * 2. * band;
-  col *= 1. - .6 * smoothstep(.46, .78, fbm(nq * 3.1 + w * 2.)) * band;
+  vec3 col = vec3(.004, .005, .012);
+  // the Milky Way: a pale band of unresolved stars with dust lanes, only faintly coloured
+  col += vec3(.105, .095, .17) * pow(n, 2.6) * 1.5 * (.16 + band);
+  col += vec3(.025, .10, .17) * pow(n2, 3.) * .9 * (.1 + band * .8);
+  col += vec3(.30, .19, .13) * pow(max(w.x * n, 0.), 2.6) * 1.5 * band;
+  col *= 1. - .62 * smoothstep(.46, .78, fbm(nq * 3.1 + w * 2.)) * band;
 
-  // stars, streaming up as you fall
+  // stars, streaming up as you fall: three depths, the faintest crowding into the band
   vec2 fc = gl_FragCoord.xy + vec2(0., (uD * .25 + f * 1.4) * uRes.y);
   float cell = uRes.y / 120.;
   col += vec3(.86, .9, 1.) * (stars(fc, cell, .05, uTime) + .8 * stars(fc * 1.37 + 31., cell * 1.6, .03, uTime * 1.3));
+  col += vec3(.9, .86, .8) * stars(fc * 1.9 + 77., cell * .9, .10, uTime * .7) * (.22 + .5 * band);
 
   vec2 uv = gl_FragCoord.xy / uRes;
   col *= 1. - .45 * dot(uv - .5, uv - .5);
@@ -164,48 +166,67 @@ void main(){
 /* --------------------------------- 04 · skyfall --------------------------------- */
 
 const SKY = /* glsl */ `
+// the cloud deck below you: big billows, with smaller ones riding on them
+float deck(vec2 w){ return fbm(w) * .68 + fbm(w * 2.9 + 7.3) * .32; }
+
 void main(){
-  vec2 uv = gl_FragCoord.xy / uRes;
   vec2 p = (gl_FragCoord.xy - .5 * uRes) / uRes.y;
-  p.x += uMouse.x * -.01;
-  float h = uv.y;
-
-  // dusk, from the first stars down to the last light
-  vec3 col = mix(vec3(.16, .10, .33), vec3(.030, .028, .11), smoothstep(.5, 1., h));
-  col = mix(vec3(.47, .20, .41), col, smoothstep(.32, .6, h));
-  col = mix(vec3(.93, .43, .36), col, smoothstep(.19, .4, h));
-  col = mix(vec3(1., .72, .47), col, smoothstep(.11, .25, h));
-
-  // the sun, half sunk into the cloud sea
-  vec2 sp = vec2(.12, -.345);
+  p.x += uMouse.x * -.012;
+  float dusk = smoothstep(.08, .95, uD);            // the sun goes down as you fall
+  float hz = -.17 + uMouse.y * .006;                // the horizon
+  float e = p.y - hz;                               // elevation above it
+  vec2 sp = vec2(-.04, hz + .062 - dusk * .1);       // the sun: resting on the deck, then under it
   float sd = length(p - sp);
-  col += vec3(1., .80, .56) * exp(-sd * 6.) * .7;
-  col = mix(col, vec3(1., .96, .86), smoothstep(.060, .050, sd));
-  float ra = atan(p.y - sp.y, p.x - sp.x);
-  col += vec3(1., .70, .50) * smoothstep(.45, .8, fbm(vec2(ra * 7., uTime * .03))) * exp(-sd * 2.2) * .17;
+  float sx = abs(p.x - sp.x);
 
-  // three decks of cloud, lit from the sun; the near ones rush up as you fall
-  for (int i = 0; i < 3; i++){
-    float fi = float(i);
-    float sc = 1.6 - fi * .45;
-    float par = .25 + fi * .75;
-    vec2 cp = vec2(p.x * sc + fi * 7.3 + uTime * (.006 + fi * .004), (p.y - uD * par) * sc * 2.4 + fi * 3.1);
-    float dn = fbm(cp);
-    float cov = .57 - fi * .015;
-    float den = smoothstep(cov, cov + .2, dn);
-    vec2 ld = normalize(sp - p + vec2(0., .0001));
-    float lit = clamp(.55 + (dn - fbm(cp + ld * .16)) * 4., 0., 1.);
-    float warm = exp(-sd * 1.6);
-    vec3 shade = mix(vec3(.28, .16, .35), vec3(.52, .26, .44), warm);
-    vec3 light = mix(vec3(.84, .60, .72), vec3(1., .80, .62), warm);
-    col = mix(col, mix(shade, light, lit), den * (.5 + fi * .13));
+  // the air: ember at the horizon, violet above it, night at the top
+  vec3 zen = mix(vec3(.045, .085, .25), vec3(.008, .014, .05), dusk);
+  vec3 mid = mix(vec3(.40, .28, .52), vec3(.085, .075, .22), dusk);
+  vec3 low = mix(vec3(1., .55, .32), vec3(.66, .23, .22), dusk);
+  vec3 gold = mix(vec3(1., .80, .52), vec3(1., .5, .26), dusk);
+  float ee = max(e, 0.);
+  vec3 col = mix(low, mid, smoothstep(0., .21, ee));
+  col = mix(col, zen, smoothstep(.1, .6, ee));
+  col += gold * exp(-sd * 3.4) * mix(.6, .3, dusk);                       // the sky around the sun
+  col += gold * exp(-ee * 16.) * exp(-sx * 1.5) * mix(.32, .22, dusk);   // the band it lights along the horizon
+  // rays fanning up from it through the haze
+  float ra = atan(p.y - sp.y, p.x - sp.x);
+  col += gold * smoothstep(.45, .85, fbm(vec2(ra * 6., uTime * .02))) * exp(-sd * 2.6) * .12 * step(0., e);
+  // the disc itself: too bright to have an edge
+  col += vec3(1., .9, .7) * exp(-sd * 24.) * .9;
+  col = max(col, vec3(1., .97, .88) * smoothstep(.042, .014, sd));
+
+  // high cirrus: thin, far overhead, lit from underneath
+  if (e > 0.) {
+    float k = 1. / (e + .16);
+    vec2 c = vec2(p.x * k, k) * vec2(.5, .26) + vec2(uTime * .006, uD * .2);
+    float ci = smoothstep(.5, .86, fbm(c * 2.1) * .7 + fbm(c * 6. + 3.) * .3);
+    ci *= smoothstep(0., .06, e) * (1. - .55 * smoothstep(.25, .6, e));
+    vec3 cc = mix(vec3(1., .62, .47), vec3(.72, .30, .36), dusk) * (.55 + .9 * exp(-sd * 1.8));
+    col = mix(col, cc, ci * mix(.5, .38, dusk));
   }
 
-  // the sea of cloud below
-  float edge = h + (fbm(vec2(p.x * 3. + uTime * .01, 2.)) - .5) * .09;
-  float sea = smoothstep(.20, .07, edge);
-  col = mix(col, mix(vec3(.84, .52, .58), vec3(.24, .13, .33), smoothstep(.17, 0., h)), sea);
+  // the cloud sea: a deck seen in perspective, running out to the horizon
+  if (e < .03) {
+    float h = mix(1., .42, uD);                       // how far above it you still are
+    float k = h / max(.03 - e, .004);                 // distance out along the deck
+    vec2 w = vec2(p.x * k, k) * 1.1;
+    w += vec2(uTime * .01, uTime * .035 + uD * 3.);   // it slides under you
+    float dn = deck(w);
+    vec2 toSun = normalize(vec2((sp.x - p.x) * .6, 1.));
+    float lit = clamp((dn - deck(w + toSun * .3)) * 3.6 + .5, 0., 1.);  // crests face the sun, troughs don't
+    float far = 1. - exp(-k * .075);                  // distance melts it into haze
+    vec3 shade = mix(vec3(.21, .14, .37), vec3(.055, .055, .17), dusk);
+    vec3 crest = mix(vec3(1., .70, .50), vec3(.78, .34, .32), dusk);
+    vec3 cl = mix(shade, crest, lit * (.3 + .7 * exp(-sx * 1.4)));
+    cl *= .62 + .55 * smoothstep(.3, .72, dn);
+    cl += gold * pow(lit, 3.) * exp(-sx * 5.) * .35 * (1. - far);       // the sun's road across the tops
+    vec3 haze = low * mix(.92, .8, dusk) + gold * exp(-sx * 1.6) * .22;
+    float edge = smoothstep(.03, 0., e + (dn - .5) * .05 * (1. - far)); // a lumpy horizon
+    col = mix(col, mix(cl, haze, far), edge);
+  }
 
+  col *= 1. - .3 * dot(p * vec2(.8, 1.), p * vec2(.8, 1.));
   gl_FragColor = vec4(grade(col), 1.);
 }`;
 
@@ -262,8 +283,10 @@ export const SCENE_SHADERS: Record<RealmKind, string> = {
 /**
  * The real Earth (NASA Blue Marble / Black Marble), drawn as a sphere seen from space.
  * uC: centre and uR: radius, in screen heights from the middle of the screen (y up).
- * uView: the latitude and longitude (radians) facing you. uSun: light direction, view space.
- * uGlare: how much of the sun to show rising over the limb. uDetail: 0..1, fine surface
+ * uView: the latitude and longitude (radians) facing you. uRoll: cos and sin of the camera's
+ * roll about its own axis (which way is up). uSun: light direction, view space.
+ * uGlare: how much of the sun to show over the limb, and uSunAt: where on the limb (a direction).
+ * uGrid: 0..1, a chart's graticule drawn on the surface. uDetail: 0..1, fine surface
  * texture to add as you dive in (the maps run out of pixels long before the ground does).
  * Draws on a transparent canvas: premultiplied colour, alpha = planet + glow.
  */
@@ -279,8 +302,11 @@ uniform float uTime;
 uniform vec2 uC;
 uniform float uR;
 uniform vec2 uView;
+uniform vec2 uRoll;
 uniform vec3 uSun;
+uniform vec2 uSunAt;
 uniform float uGlare;
+uniform float uGrid;
 uniform float uDetail;
 uniform sampler2D uDay;
 uniform sampler2D uNight;
@@ -322,7 +348,7 @@ void main(){
 
   if (l < 1.) {
     vec3 n = vec3(q, sqrt(max(0., 1. - l * l)));
-    vec2 uv = toMap(n);
+    vec2 uv = toMap(vec3(q.x * uRoll.x - q.y * uRoll.y, q.x * uRoll.y + q.y * uRoll.x, n.z));
     vec3 day = texture2D(uDay, uv).rgb;
     vec2 cu = uv + vec2(uTime * .0009, 0.);
     float cloud = texture2D(uClouds, cu).r;
@@ -337,17 +363,38 @@ void main(){
     }
     float ndl = dot(n, uSun);
     float lit = smoothstep(-.08, .25, ndl);
+    // low sun is red sun: light warms as it grazes the ground at dawn
+    vec3 sunCol = mix(vec3(1., .5, .26), vec3(1.), smoothstep(0., .34, ndl));
     // the cloud's own shadow, a little offset toward the night side
     float shade = 1. - .4 * texture2D(uClouds, cu + uSun.xy * .002).r;
-    vec3 surf = day * (.025 + 1.25 * max(ndl, 0.)) * shade;
+    vec3 surf = day * sunCol * 1.25 * max(ndl, 0.) * shade;
+    // the night side is never quite black: moonlight on water and land
+    surf += day * vec3(.035, .05, .085) * (1. - lit);
     // sunglint on the oceans
     vec3 r = reflect(-uSun, n);
     surf += day * ocean * .55 * max(ndl, 0.); // open water reads a little brighter than the map
     surf += vec3(1., .9, .75) * (pow(max(r.z, 0.), 180.) * .9 + pow(max(r.z, 0.), 18.) * .08) * ocean * (1. - cloud);
-    // city lights on the night side
-    surf += texture2D(uNight, uv).rgb * vec3(1.1, .85, .55) * (1. - lit) * (1. - cloud * .8) * 1.4;
-    // cloud tops
-    surf = mix(surf, vec3(.97, .98, 1.) * (.03 + 1.05 * max(ndl, 0.)), cloud * .92);
+    // city lights on the night side. The map's own night is tinted blue, so take only what
+    // glows; and up close it is soft, so break each glow into the thousands of lamps it really is
+    float lamp = max(texture2D(uNight, uv).r - .06, 0.) * 2.;
+    float close = smoothstep(.7, 2.2, uR);
+    if (close > 0.) {
+      vec2 g = uv * vec2(8192., 4096.);
+      float grain = noise(g) * noise(g * .37 + 11.);
+      lamp *= mix(1., .3 + 3.6 * grain, close);
+      lamp += lamp * pow(noise(g * .13 + 5.), 6.) * 9. * close; // the bright cores of big cities
+    }
+    surf += vec3(1.15, .82, .46) * lamp * (1. - lit) * (1. - cloud * .8) * 1.5;
+    // a chart's graticule, every 15 degrees
+    if (uGrid > 0.) {
+      vec2 deg = vec2(uv.x * 360., uv.y * 180.);
+      vec2 gd = abs(fract(deg / 15. + .5) - .5) * 15.;
+      float wd = 57.3 * px / max(n.z, .2);
+      float line = max(1. - smoothstep(0., wd, gd.x * cos((.5 - uv.y) * PI)), 1. - smoothstep(0., wd, gd.y));
+      surf += vec3(.62, .8, 1.) * line * .13 * uGrid;
+    }
+    // cloud tops: sunlit by day, faintly moonlit by night
+    surf = mix(surf, vec3(.97, .98, 1.) * sunCol * 1.05 * max(ndl, 0.) + vec3(.03, .04, .065) * (1. - lit), cloud * .92);
     // looking through more air toward the edge: blue haze, strongest on the day side
     float edge = pow(1. - n.z, 3.);
     surf = mix(surf, vec3(.32, .58, 1.) * (.12 + lit), edge * .75);
@@ -357,14 +404,15 @@ void main(){
   // the thin blue line of atmosphere
   float al = max(l - 1., 0.) * uR;
   float side = smoothstep(-.6, .6, dot(normalize(q + 1e-5), uSun.xy) + uSun.z * .5);
-  vec3 halo = (vec3(.38, .68, 1.) * exp(-al * 44.) * (.18 + .95 * side) + vec3(.2, .42, .95) * exp(-al * 8.) * .16 * side) * (1. - a);
-
   // the sun, just over the limb
-  vec2 sunAt = normalize(vec2(-.35, .94));
-  vec2 sp = uC + sunAt * uR * 1.035;
+  vec2 sp = uC + uSunAt * (uR + .012);
   float sd = length(p - sp);
+  // where it rises, the air burns orange before it turns blue
+  float dawn = exp(-sd * 2.4) * clamp(uGlare, 0., 1.);
+  vec3 halo = (mix(vec3(.38, .68, 1.), vec3(1., .6, .3), dawn) * exp(-al * 44.) * (.18 + .95 * side) + mix(vec3(.2, .42, .95), vec3(.95, .4, .2), dawn) * exp(-al * 8.) * .16 * side) * (1. - a);
+
   float glare = (exp(-sd * 46.) * 1.6 + exp(-sd * 7.) * .26) * (1. - a);
-  glare += exp(-abs(p.y - sp.y) * 170.) * exp(-abs(p.x - sp.x) * 1.8) * .5;
+  glare += exp(-abs(p.y - sp.y) * 190.) * exp(-abs(p.x - sp.x) * 2.7) * .42; // the streak a lens draws through it
   vec3 sun = vec3(1., .86, .7) * glare * uGlare;
 
   vec3 add = halo + sun;

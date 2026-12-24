@@ -69,7 +69,7 @@ export default function SiteChrome({ profile, children }: { profile: Profile; ch
       <SmoothScroll />
       <RouteSync />
       <AccentSync />
-      <Stage />
+      <Stage title={(profile.firstName || profile.name.split(" ")[0]).toUpperCase()} home={profile.location} />
       <Cursor />
       <Navbar profile={profile} />
       <MobileDock />

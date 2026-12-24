@@ -14,6 +14,9 @@ export const scrollState = {
   introDone: false,
   lock: null as number | null, // pages other than home hold the backdrop on one world
   pointer: { x: 9, y: 9 }, // NDC -1..1 (9 = off-screen until the mouse moves)
+  depth: 0, // 0..1 through the world you're in (the stage writes it every frame)
+  track: { lat: 0, lon: 0 }, // the point on Earth under the camera while in orbit
+  aim: null as number | null, // a world the flight plan is pointing at: the globe turns to face it
   lenis: null as Lenis | null,
 };
 
@@ -38,6 +41,11 @@ export function setLock(i: number | null) {
     scrollState.active = -1; // force listeners to fire
     setActive(i);
   }
+}
+
+/** Point the flight-plan globe at a world (0 is home), or let it go with null. */
+export function setAim(i: number | null) {
+  scrollState.aim = i;
 }
 
 export function scrollToId(id: string) {

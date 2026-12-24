@@ -1,33 +1,35 @@
 # Udeshya Sharma: Multiverse Portfolio
 
-A scroll-driven 3D portfolio. One WebGL particle system (about 18,000 particles) sits behind the page and **morphs into a different universe for every section** as you scroll:
+A scroll-driven portfolio built as one continuous journey. A fixed WebGL stage sits behind the page (hand-written fragment shaders, no 3D library) and the scroll is the camera: you start in orbit, then fall through four places on a real Earth (NASA Blue Marble and Black Marble maps), with a flight between each.
 
-| # | Section | Universe | Shape |
-|---|---------|----------|-------|
-| 01 | Hero | Singularity | Black-hole galaxy with accretion disk + orbit rings |
-| 02 | About | Origin | Ringed planet with a moon |
-| 03 | Domains | The Multiverse | Seven bubble universes joined by bridges |
-| 04 | Skills | Constellation | Neural network sphere |
-| 05 | Experience | Evolution | DNA double helix |
-| 06 | Projects | Wormhole | Hourglass wormhole (pinned horizontal gallery) |
-| 07 | Interlude | Terra | Procedurally grown tree |
-| 08 | Stats | Signal | Animated ocean waves (live LeetCode + GitHub analytics) |
-| 09 | Contact | Hello | "LET'S TALK" written in particles |
+| # | World | Where | What's there |
+|---|-------|-------|--------------|
+| 01 | First Light | Low Earth orbit | Hero, Origin, Flight plan |
+| 02 | The Deep | Pacific Ocean | Domains (dive log), Skills |
+| 03 | Old Forest | Black Forest, Germany | Experience, Process |
+| 04 | Skyfall | Cappadocia, Türkiye | Projects, Services |
+| 05 | Northern Lights | Tromsø, Norway | Stats, Testimonials, Contact |
 
-Realistic set pieces live inside the particles: a black hole with a shader-driven accretion disk, a lit gas-giant with atmosphere and rings, iridescent glass bubble universes, a crystal core and fireflies, all with bloom. The UI accent colour shifts with each universe.
+The opening, in three shots (`src/components/world/Stage.tsx` frames the planet, `src/app/opening.css` lays the words around it):
+
+- **Orbit.** The night side of the Earth from low orbit, city lights below. After the loader the sun breaks over the horizon and the first name rises from *behind* the planet, lit from where the sun is. Live telemetry along the bottom: altitude, velocity, ground track, and a mission clock counting from the earliest role in `experience`.
+- **Origin.** Scrolling pulls the camera back and rolls it until the whole planet fits, home facing you (`ORIGIN` in `src/components/world/realms.ts`), with the orbit drawn around it. The manifesto, stats and dossier keep to the left.
+- **Flight plan.** Day breaks, a graticule comes up, and the route to every world is drawn on the globe as great-circle arcs. Hover a stop and the globe turns to face it; click and you go.
+
+Then the first descent: **Domains** is a dive log. A dive computer rides down with you (depth, zone, pressure, water temperature, sunlight) and each domain is logged at the depth where it passes the middle of the screen, each with its own generated radiolarian.
 
 Other features:
-- Animated loading screen with a big-bang intro.
-- Navbar with a universe mega-menu and page links; it hides on scroll down. Phones get a bottom dock.
+- Animated loading screen.
+- Navbar with a world menu and page links; it hides on scroll down. Phones get a bottom dock.
 - Full-screen menu with social icons and a live clock.
-- An "entering universe" cue, parallax numerals, and a chromatic warp at high scroll speed.
+- The UI accent colour shifts with each world.
 - Magnetic buttons, a custom cursor, and smooth scrolling (Lenis + GSAP ScrollTrigger).
 
 ## Pages
 
 | Route | What it is |
 |---|---|
-| `/` | The nine-universe journey (plus Services, Process, Testimonials) |
+| `/` | The five-world journey |
 | `/projects` | Filterable archive; hover a frame to scroll the live site |
 | `/projects/[slug]` | Case study with a pinned browser frame where the real website scrolls as you scroll |
 | `/contact` | Contact form (saved to the admin inbox, optional email via Resend), socials, FAQ |
@@ -37,7 +39,7 @@ Other features:
 
 ## Stack
 
-Next.js 16 (App Router, Cache Components) · React 19 · TypeScript · Tailwind CSS v4 · Three.js / React Three Fiber (custom GLSL shaders) · GSAP (ScrollTrigger, SplitText) · Lenis · Motion · MongoDB (optional)
+Next.js 16 (App Router, Cache Components) · React 19 · TypeScript · Tailwind CSS v4 · WebGL (hand-written GLSL fragment shaders, no 3D library) · GSAP (ScrollTrigger, SplitText) · Lenis · Motion · MongoDB (optional)
 
 ## Run locally
 

@@ -22,9 +22,9 @@ export const REALMS: Realm[] = [
     nav: "Home",
     name: "First Light",
     line: "Where it begins.",
-    ui: ["#b69cff", "#3fe0ff"],
-    swatch: ["#ffd2b0", "#7b5cff", "#140f33"],
-    place: { name: "Low Earth orbit", lat: -38, lon: -152 },
+    ui: ["#ffc98f", "#8fc4ff"],
+    swatch: ["#fff1d6", "#ff9d5c", "#0b1430"],
+    place: { name: "Low Earth orbit", lat: 30, lon: 38 },
   },
   {
     id: "ocean",
@@ -71,5 +71,8 @@ export const REALMS: Realm[] = [
     cue: "Scroll to fly north into the night",
   },
 ];
+
+/** Where the journey starts from: home. The opening looks down on it by night. */
+export const ORIGIN = { lat: 22, lon: 79 };
 
 export const realmIndex = (kind: RealmKind) => REALMS.findIndex((r) => r.kind === kind);

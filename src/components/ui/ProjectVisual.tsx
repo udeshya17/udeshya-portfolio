@@ -17,32 +17,54 @@ const domainOf = (url: string) => {
   }
 };
 
-/** Generative cover used when a project has no screenshot. */
+/**
+ * The cover for a project with no public site to screenshot (client work, internal tools).
+ * Rather than a placeholder, it draws what is true of the build: its stack as a wired-up
+ * system, its name, and the numbers it's known for. Sized in container units, so it holds
+ * together from a phone-sized window to a full case-study header.
+ */
 export function GenerativeCover({ p, index = 0, className = "" }: { p: Project; index?: number; className?: string }) {
   if (p.image) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={p.image} alt={p.name} className={`h-full w-full object-cover ${className}`} loading="lazy" />;
   }
-  const initials = p.name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  const stack = p.stack.slice(0, 9);
+  const per = stack.length > 6 ? 3 : stack.length > 4 ? Math.ceil(stack.length / 2) : Math.max(1, stack.length);
+  const rows: string[][] = [];
+  for (let i = 0; i < stack.length; i += per) rows.push(stack.slice(i, i + per));
   return (
-    <div
-      className={`relative h-full w-full overflow-hidden ${className}`}
-      style={{
-        background: `radial-gradient(circle at 20% 30%, ${p.accent}cc, transparent 45%), radial-gradient(circle at 80% 70%, ${p.accent}55, transparent 50%), radial-gradient(circle at 60% 10%, #ffffff22, transparent 35%), #0a0a12`,
-      }}
-    >
-      <div className="absolute inset-0 opacity-30 [background-image:linear-gradient(rgb(255_255_255/.08)_1px,transparent_1px),linear-gradient(90deg,rgb(255_255_255/.08)_1px,transparent_1px)] [background-size:44px_44px]" />
-      <div className="absolute inset-0 flex items-center justify-center">
-        <span className="font-display text-[9rem] leading-none font-extrabold tracking-tighter text-white/10 md:text-[13rem]">{initials}</span>
+    <div className={`cover ${className}`} style={{ ["--hue" as string]: p.accent }}>
+      <div className="cover-in">
+        <p className="cover-top">
+          <span>
+            <b>#{String(index + 1).padStart(2, "0")}</b>
+            {p.client || "Case study"}
+          </span>
+          <span>{p.category}</span>
+        </p>
+        <div className="cover-map" aria-hidden>
+          {rows.map((row, i) => (
+            <ul key={i}>
+              {row.map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ul>
+          ))}
+        </div>
+        <div className="cover-foot">
+          <p className="name">{p.name}</p>
+          {p.results.length > 0 && (
+            <dl>
+              {p.results.slice(0, 3).map((m) => (
+                <div key={m.label}>
+                  <dd>{m.value}</dd>
+                  <dt>{m.label}</dt>
+                </div>
+              ))}
+            </dl>
+          )}
+        </div>
       </div>
-      <div className="absolute top-5 left-6 font-mono text-xs text-white/70">#{String(index + 1).padStart(2, "0")}</div>
-      <div className="absolute top-5 right-6 font-mono text-[10px] tracking-[0.2em] text-white/60 uppercase">{p.category}</div>
-      <div className="absolute right-8 bottom-6 h-24 w-24 rounded-full border border-white/20" style={{ boxShadow: `0 0 80px 10px ${p.accent}66 inset` }} />
     </div>
   );
 }

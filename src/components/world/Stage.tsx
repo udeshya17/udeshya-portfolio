@@ -4,7 +4,7 @@ import gsap from "gsap";
 import { useEffect, useRef } from "react";
 import { LOADER_DONE_EVENT, scrollState, setActive, setLock } from "../scroll/scrollState";
 import { createLayer, type Layer, type Uniforms } from "./gl";
-import { REALMS, realmIndex, type Realm, type RealmKind } from "./realms";
+import { ORIGIN, REALMS, realmIndex, type Realm, type RealmKind } from "./realms";
 import { SCENES } from "./scenes";
 import { EARTH_SHADER, SCENE_SHADERS } from "./shaders";
 
@@ -18,6 +18,60 @@ const geo = (a: number, b: number, t: number) => a * Math.pow(b / a, t); // even
 const RAD = Math.PI / 180;
 const SPRITES = 22;
 const ORBIT_KM = 412;
+const norm = (v: number[]) => {
+  const n = Math.hypot(...v);
+  return v.map((x) => x / n);
+};
+const shortLon = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
+
+/**
+ * How the Earth sits in frame. `top` is the highest point of its disc and `r` its radius, both in
+ * screen heights from the middle of the screen (y up): poses blend by that point, so the horizon
+ * never drops out of shot on the way from one to the next.
+ */
+type Pose = { top: [number, number]; r: number; lat: number; lon: number; roll: number; sun: number[]; sunAt: number[]; glare: number; grid: number };
+const mixPose = (a: Pose, b: Pose, t: number): Pose => ({
+  top: [lerp(a.top[0], b.top[0], t), lerp(a.top[1], b.top[1], t)],
+  r: geo(a.r, b.r, t),
+  lat: lerp(a.lat, b.lat, t),
+  lon: a.lon + shortLon(b.lon - a.lon) * t,
+  roll: lerp(a.roll, b.roll, t),
+  sun: a.sun.map((v, k) => lerp(v, b.sun[k], t)),
+  sunAt: a.sunAt.map((v, k) => lerp(v, b.sunAt[k], t)),
+  glare: lerp(a.glare, b.glare, t),
+  grid: lerp(a.grid, b.grid, t),
+});
+
+/** The opening shot: the camera skims the night side, low enough that the horizon is almost a line. */
+const heroShot = (aspect: number) => {
+  const wide = smooth(0.85, 1.3, aspect);
+  const r = Math.min(3.2, Math.max(0.85, 1.85 * aspect));
+  return { wide, r, limb: lerp(-0.15, -0.13, wide), sunX: lerp(0.15, 0.21, wide) * aspect };
+};
+
+/** The flight plan, as points on the globe: home, then each world in turn. One arc per leg. */
+const STOPS = [ORIGIN, ...REALMS.slice(1).map((r) => r.place)];
+const ARC_STEPS = 56;
+const toVec = (lat: number, lon: number) => [Math.cos(lat * RAD) * Math.cos(lon * RAD), Math.cos(lat * RAD) * Math.sin(lon * RAD), Math.sin(lat * RAD)];
+const LEGS = STOPS.slice(1).map((b, i) => {
+  const va = toVec(STOPS[i].lat, STOPS[i].lon);
+  const vb = toVec(b.lat, b.lon);
+  const w = Math.acos(Math.min(1, Math.max(-1, va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2])));
+  return Array.from({ length: ARC_STEPS + 1 }, (_, k) => {
+    const t = k / ARC_STEPS;
+    const sa = Math.sin((1 - t) * w) / Math.sin(w);
+    const sb = Math.sin(t * w) / Math.sin(w);
+    const v = [va[0] * sa + vb[0] * sb, va[1] * sa + vb[1] * sb, va[2] * sa + vb[2] * sb];
+    // a flight, not a road: each leg lifts off the surface and comes back down
+    return { lat: Math.asin(v[2]) / RAD, lon: Math.atan2(v[1], v[0]) / RAD, alt: Math.sin(t * Math.PI) * (0.03 + 0.07 * (w / Math.PI)) };
+  });
+});
+/** The orbit you're in: a ring tilted like the space station's. */
+const RING = Array.from({ length: 97 }, (_, k) => {
+  const th = (k / 96) * Math.PI * 2;
+  const inc = 51.6 * RAD;
+  return { lat: Math.asin(Math.sin(inc) * Math.sin(th)) / RAD, lon: 38 + Math.atan2(Math.cos(inc) * Math.sin(th), Math.cos(th)) / RAD };
+});
 
 /**
  * Every journey goes through orbit. As shares of the scroll through a gate:
@@ -44,9 +98,8 @@ const fmtCoord = (lat: number, lon: number) => {
 };
 
 /** Longitude to travel from a to b: the short way round, or a whole extra turn if the hop is small. */
-const lonTravel = (a: Realm, b: Realm) => {
-  let d = b.place.lon - a.place.lon;
-  d = ((((d + 180) % 360) + 360) % 360) - 180;
+const lonTravel = (a: Realm, b: Realm, fromLon = a.place.lon) => {
+  let d = shortLon(b.place.lon - fromLon);
   if (a.kind !== "cosmos" && Math.abs(d) < 70) d += d < 0 ? -360 : 360; // let the planet revolve
   return d;
 };
@@ -59,8 +112,14 @@ const lonTravel = (a: Realm, b: Realm) => {
  *   [data-realm=k]  a world's sections; scrolling through it sets that scene's `--d` 0..1
  *   [data-gate=k]   a tall section with a sticky frame; scrolling through it is the journey
  *                   from world k-1 to world k
+ *   [data-pose]     in the first world, the sections that re-frame the Earth as they arrive:
+ *                   "origin" pulls back to the whole planet by night, "route" turns it to day
+ *                   and draws the flight plan on it
+ *
+ * `title` is set in giant letters behind the planet's horizon in the opening shot.
+ * `home` names the place the journey starts from.
  */
-export default function Stage() {
+export default function Stage({ title, home }: { title: string; home: string }) {
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -85,7 +144,15 @@ export default function Stage() {
     const iss = orbit.querySelector<HTMLElement>("[data-iss]")!;
     const jet = orbit.querySelector<HTMLElement>("[data-jet]")!;
     const gulls = orbit.querySelector<HTMLElement>("[data-gulls]")!;
-    const target = orbit.querySelector<HTMLElement>("[data-target]")!;
+    const titleEl = el.querySelector<HTMLElement>("[data-title]")!;
+    const titleText = Array.from(titleEl.querySelectorAll<SVGTextElement>("text"));
+    const titleSun = titleEl.querySelector<SVGRadialGradientElement>("radialGradient")!;
+    const ann = el.querySelector<HTMLElement>("[data-ann]")!;
+    const arcs = Array.from(ann.querySelectorAll<SVGPathElement>("[data-arc]"));
+    const glows = Array.from(ann.querySelectorAll<SVGPathElement>("[data-glow]"));
+    const ring = ann.querySelector<SVGPathElement>("[data-ring]")!;
+    const craft = ann.querySelector<HTMLElement>("[data-craft]")!;
+    const marks = Array.from(ann.querySelectorAll<HTMLElement>("[data-mark]"));
     const transit = el.querySelector<HTMLElement>("[data-transit]")!;
     const sprites = Array.from(transit.children) as HTMLElement[];
     const veil = el.querySelector<HTMLElement>("[data-veil]")!;
@@ -104,16 +171,59 @@ export default function Stage() {
 
     let gates: HTMLElement[] = [];
     let realms: HTMLElement[] = [];
+    let poses: { origin: HTMLElement | null; route: HTMLElement | null } = { origin: null, route: null };
     const collect = () => {
       gates = Array.from(document.querySelectorAll<HTMLElement>("[data-gate]"));
       realms = [];
       document.querySelectorAll<HTMLElement>("[data-realm]").forEach((r) => (realms[Number(r.dataset.realm)] = r));
+      poses = { origin: document.querySelector<HTMLElement>('[data-pose="origin"]'), route: document.querySelector<HTMLElement>('[data-pose="route"]') };
     };
+
+    // the opening plays once the loader lets go: the sun comes up, and the name with it
+    let introAt = scrollState.introDone ? performance.now() - 60000 : 0;
+    const onIntro = () => {
+      if (!introAt) introAt = performance.now();
+    };
+    window.addEventListener(LOADER_DONE_EVENT, onIntro);
+
+    // the name, sized to span the frame and seated on the horizon so the planet cuts into it
+    const fit = { size: 0, rise: 0 };
+    const fitTitle = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const shot = heroShot(vw / vh);
+      const width = shot.wide > 0.5 ? Math.min(vw * 0.74, vh * 1.16) : vw * 0.88;
+      for (const t of titleText) t.style.fontSize = "100px";
+      const natural = titleText[0].getComputedTextLength() || 330;
+      const size = (100 * width) / natural;
+      const cap = size * 0.69;
+      const limb = vh * (0.5 - shot.limb);
+      const half = width / 2 / vh;
+      const drop = (shot.r - Math.sqrt(Math.max(0, shot.r * shot.r - half * half))) * vh; // how far the horizon falls away by the first and last letter
+      const base = limb + Math.max(cap * 0.24, drop + cap * 0.05);
+      for (const t of titleText) {
+        t.style.fontSize = `${size.toFixed(1)}px`;
+        t.setAttribute("x", (vw / 2).toFixed(1));
+        t.setAttribute("y", base.toFixed(1));
+      }
+      titleSun.setAttribute("cx", (vw / 2 + shot.sunX * vh).toFixed(1));
+      titleSun.setAttribute("cy", limb.toFixed(1));
+      titleSun.setAttribute("r", (Math.max(vw, vh) * 0.62).toFixed(1));
+      fit.size = size;
+      fit.rise = base - limb + cap;
+      // the hero lays its words out around the horizon and the name
+      document.documentElement.style.setProperty("--limb-y", `${limb.toFixed(1)}px`);
+      document.documentElement.style.setProperty("--title-top", `${(base - cap).toFixed(1)}px`);
+    };
+    fitTitle();
+    document.fonts?.ready.then(fitTitle).catch(() => undefined);
+    window.addEventListener("resize", fitTitle);
+    const view = { lat: REALMS[COSMOS].place.lat, lon: REALMS[COSMOS].place.lon }; // where the flight-plan globe is facing
 
     const layers: (Layer | null | undefined)[] = []; // undefined: not tried yet, null: no WebGL
     let earth: Layer | null | undefined;
     const states = wraps.map(() => "");
-    const last = { gate: null as HTMLElement | null, d: -1, shown: -1, mx: 0, my: 0, debris: "", alt: "", coord: "", earth: false };
+    const last = { gate: null as HTMLElement | null, d: -1, shown: -1, mx: 0, my: 0, debris: "", alt: "", coord: "", earth: false, title: -1, ann: false, hot: -2 };
     let hud: { alt: HTMLElement | null; coord: HTMLElement | null } = { alt: null, coord: null };
     const t0 = performance.now();
     let mx = 0;
@@ -139,7 +249,7 @@ export default function Stage() {
     };
 
     /** Paint the Earth. Returns false until its maps have arrived. */
-    const paintEarth = (time: number, c: [number, number], r: number, lat: number, lon: number, sun: number[], glare: number, detail: number) => {
+    const paintEarth = (time: number, c: [number, number], r: number, cam: Pose, detail: number) => {
       if (earth === undefined) {
         const big = !compact && window.screen.width * (window.devicePixelRatio || 1) > 1600;
         earth = createLayer(earthCanvas, EARTH_SHADER, {
@@ -149,8 +259,18 @@ export default function Stage() {
         });
       }
       if (!earth) return false;
-      const n = Math.hypot(sun[0], sun[1], sun[2]);
-      return earth.render({ uTime: time, uC: c, uR: r, uView: [lat * RAD, lon * RAD], uSun: [sun[0] / n, sun[1] / n, sun[2] / n], uGlare: glare, uDetail: detail });
+      return earth.render({
+        uTime: time,
+        uC: c,
+        uR: r,
+        uView: [cam.lat * RAD, cam.lon * RAD],
+        uRoll: [Math.cos(cam.roll * RAD), Math.sin(cam.roll * RAD)],
+        uSun: norm(cam.sun),
+        uSunAt: norm(cam.sunAt),
+        uGlare: cam.glare,
+        uGrid: cam.grid,
+        uDetail: detail,
+      });
     };
 
     const tick = () => {
@@ -224,6 +344,7 @@ export default function Stage() {
           d = clamp01(-rr.top / Math.max(1, rr.height - vh));
         }
       }
+      scrollState.depth = d;
 
       // pointer parallax (also feeds the shaders)
       const px = Math.abs(scrollState.pointer.x) > 1 ? 0 : scrollState.pointer.x;
@@ -237,28 +358,80 @@ export default function Stage() {
         last.my = my;
       }
 
-      // the Earth, as the hero shows it: low and to the side, sinking as you read
-      const wide = smooth(0.8, 1.3, aspect);
-      const hero = { c: [lerp(0.06, 0.56, wide), lerp(-1.02, -1.0, wide) - (fromOrbit ? d : 1) * 0.35] as [number, number], r: lerp(0.66, 0.88, wide) };
       const rOrbit = Math.min(0.4, aspect * 0.43);
       const rClose = rOrbit * 22; // past this the maps run out of detail; the cloud veil takes over
-      const sunHero = [-0.338, 0.909, 0.242];
       const sunOrbit = [-0.48, 0.34, 0.81];
+      const glareOrbit = [-0.349, 0.937];
 
       let showEarth = shown === COSMOS && !locked;
+      const opening = showEarth && fromOrbit; // the first world: orbit, home, the flight plan
 
-      // the splashdown lock on the hero's Earth: sinks with the planet as you read, lets go as you leave orbit
-      const lock = showEarth ? clamp01(1 - (fromOrbit ? d : 1) * 3) * (gate ? 1 - smooth(0, 0.06, p) : 1) : 0;
-      target.style.opacity = lock.toFixed(3);
-      if (lock > 0) target.style.transform = `translate3d(0, ${((fromOrbit ? d : 1) * 35).toFixed(2)}vh, 0)`;
-      let ec: [number, number] = hero.c;
-      let er = hero.r;
-      let lat = REALMS[COSMOS].place.lat;
-      let lon = REALMS[COSMOS].place.lon;
-      let sun = sunHero;
-      let glare = 1;
+      // ---- the opening: one planet, three ways of looking at it ----
+      const shot = heroShot(aspect);
+      const wide = shot.wide;
+      const since = introAt ? (performance.now() - introAt) / 1000 : 0;
+      const rise = reduce ? 1 : smooth(0.1, 3.8, since); // the sun clearing the horizon
+      // how far each later section has arrived (0 as its top enters the screen, 1 once it has settled)
+      const arrive = (s: HTMLElement | null) => (s ? smooth(vh * 0.94, vh * 0.16, s.getBoundingClientRect().top) : 0);
+      const t1 = opening ? arrive(poses.origin) : 0;
+      const t2 = opening ? arrive(poses.route) : 0;
+
+      // 1 · orbit. You fly east over home before dawn: the ground streams toward you, and the sun
+      // comes up dead ahead. The camera looks at the horizon, so what you see is a long way in
+      // front of the point below it: aim that point so the great circle ahead runs through home.
+      const cY = shot.limb - shot.r;
+      const ahead = Math.asin(Math.min(1, ((-0.5 - cY) / shot.r) * 0.36 + 0.64)); // radians from the point below the camera to the middle of the visible ground
+      const drift = 13 * (1 - Math.exp(-time / 70)) - 6;
+      const hLat = (ORIGIN.lat + 1.5) * RAD;
+      const cLat = Math.asin(Math.sin(hLat) * Math.cos(ahead));
+      const back = Math.atan2(-Math.sin(ahead) * Math.cos(hLat), Math.cos(ahead) - Math.sin(hLat) * Math.sin(cLat)); // longitude from home back to that point
+      const heading = Math.atan2(Math.sin(-back) * Math.cos(hLat), Math.cos(cLat) * Math.sin(hLat) - Math.sin(cLat) * Math.cos(hLat) * Math.cos(-back));
+      const sx = Math.min(0.9, shot.sunX / (shot.r + 0.012));
+      const sunAt = [sx, Math.sqrt(1 - sx * sx)];
+      const beta = lerp(101, 81.5, rise) * RAD; // how far behind the planet the sun still is
+      const heroPose: Pose = {
+        top: [0, shot.limb],
+        r: shot.r,
+        lat: cLat / RAD,
+        lon: ORIGIN.lon + 1 + back / RAD + drift,
+        roll: -heading / RAD,
+        sun: [sunAt[0] * Math.cos(beta), sunAt[1] * Math.cos(beta), -Math.sin(beta)],
+        sunAt,
+        glare: rise * 1.05,
+        grid: 0,
+      };
+      // 2 · origin. Pull back until the whole planet fits, home facing you, still in the dark.
+      const rGlobe = lerp(Math.min(0.31, aspect * 0.62), 0.4, wide);
+      const gx = lerp(0, aspect * 0.225, wide);
+      const originPose: Pose = { top: [gx, lerp(0.17, -0.02, wide) + rGlobe], r: rGlobe, lat: ORIGIN.lat - 3, lon: ORIGIN.lon + 1, roll: 0, sun: [-0.56, 0.36, -0.75], sunAt: [-0.84, 0.54], glare: 0.5, grid: 0 };
+      // 3 · the flight plan. Day breaks, a chart's grid comes up, and the globe turns to whichever world you point at.
+      const aim = opening ? scrollState.aim : null;
+      const facing = aim === null ? REALMS[COSMOS].place : aim === 0 ? ORIGIN : REALMS[aim].place;
+      const dLat = facing.lat - view.lat;
+      const dLonV = shortLon(facing.lon - view.lon);
+      view.lat += dLat * 0.06;
+      view.lon += dLonV * 0.06;
+      const turning = Math.abs(dLat) + Math.abs(dLonV) > 0.02;
+      const rChart = lerp(rGlobe, 0.42, wide);
+      const routePose: Pose = { top: [gx, lerp(0.17, 0, wide) + rChart], r: rChart, lat: view.lat, lon: view.lon, roll: 0, sun: [-0.4, 0.44, 0.8], sunAt: [-0.62, 0.78], glare: 0.3, grid: 1 };
+
+      let cam = mixPose(mixPose(heroPose, originPose, t1), routePose, t2);
+      let er = cam.r;
+      let ec: [number, number] = [cam.top[0], cam.top[1] - cam.r];
       let detail = 0;
       let fall = 0;
+      scrollState.track.lat = lerp(ORIGIN.lat + 1.5, cam.lat, t1);
+      scrollState.track.lon = shortLon(lerp(ORIGIN.lon + 1 + drift, cam.lon, t1));
+
+      // the name behind the horizon: it comes up with the sun, and stays behind as you pull away
+      const titleOn = opening && !gate ? 1 - smooth(0.02, 0.4, t1) : 0;
+      if (titleOn > 0) {
+        const up = reduce ? 1 : 1 - Math.pow(1 - smooth(0.25, 3.3, since), 3);
+        titleEl.style.opacity = titleOn.toFixed(3);
+        titleEl.style.transform = `translate3d(0, ${((1 - up) * fit.rise - t1 * vh * 0.42).toFixed(1)}px, 0) scale(${(1 + t1 * 0.2).toFixed(4)})`;
+        titleText[1].style.opacity = Math.pow(rise, 1.6).toFixed(3);
+      } else if (last.title !== 0) titleEl.style.opacity = "0";
+      last.title = titleOn;
 
       if (gate) {
         if (last.gate !== gate) {
@@ -273,25 +446,25 @@ export default function Stage() {
         // where the camera is
         const turn = smooth(OUT, TURN, p);
         const dive = smooth(TURN, DOWN, p);
-        const dLon = lonTravel(A, B);
-        lat = lerp(A.place.lat, B.place.lat, turn);
-        lon = A.place.lon + dLon * turn;
+        const lat0 = fromOrbit ? view.lat : A.place.lat;
+        const lon0 = fromOrbit ? view.lon : A.place.lon;
+        const lat = lerp(lat0, B.place.lat, turn);
+        const lon = lon0 + lonTravel(A, B, lon0) * turn;
         if (fromOrbit) {
+          // leave the chart behind: the globe slides to the middle of the frame, and the grid fades
           const t = smooth(0, OUT, p);
-          ec = [lerp(hero.c[0], 0, t), lerp(hero.c[1], 0, t)];
-          er = geo(hero.r, rOrbit, t);
-          sun = sunHero.map((v, k) => lerp(v, sunOrbit[k], t));
-          glare = lerp(1, 0.55, t);
+          ec = [lerp(ec[0], 0, t), lerp(ec[1], 0, t)];
+          er = geo(cam.r, rOrbit, t);
+          cam = { ...cam, lat, lon, sun: cam.sun.map((v, k) => lerp(v, sunOrbit[k], t)), sunAt: cam.sunAt.map((v, k) => lerp(v, glareOrbit[k], t)), glare: lerp(cam.glare, 0.55, t), grid: cam.grid * (1 - smooth(0, 0.6, t)) };
         } else {
           ec = [0, 0];
           er = geo(rOrbit * 9, rOrbit, smooth(UP, OUT, p));
-          sun = sunOrbit;
-          glare = 0.55 * smooth(UP + 0.04, OUT, p);
+          cam = { ...cam, lat, lon, roll: 0, sun: sunOrbit, sunAt: glareOrbit, glare: 0.55 * smooth(UP + 0.04, OUT, p), grid: 0 };
           detail = 1 - smooth(UP, UP + 0.1, p);
         }
         if (p > TURN) {
           er = geo(rOrbit, rClose, dive * dive);
-          glare *= 1 - dive;
+          cam.glare *= 1 - dive;
           detail = smooth(0.45, 0.9, dive);
           fall = dive;
         }
@@ -301,6 +474,8 @@ export default function Stage() {
         const alt = fmtKm(km);
         if (hud.alt && alt !== last.alt) hud.alt.textContent = last.alt = alt;
         const coord = fmtCoord(p < UP && !fromOrbit ? A.place.lat : lat, p < UP && !fromOrbit ? A.place.lon : lon);
+        scrollState.track.lat = lat;
+        scrollState.track.lon = shortLon(lon);
         if (hud.coord && coord !== last.coord) hud.coord.textContent = last.coord = coord;
 
         // the veils at the two cuts
@@ -381,11 +556,96 @@ export default function Stage() {
         scenes[shown].style.setProperty("--d", d.toFixed(4));
         last.d = d;
       }
-      const busy = !!gate || Math.abs(scrollState.velocity) > 0.05;
+      const busy = !!gate || Math.abs(scrollState.velocity) > 0.05 || (opening && (rise < 1 || turning));
       if (busy || frame % 2 === 0) {
         paint(shown, time, d, gate && shown === to ? smooth(DOWN + 0.01, 0.97, p) : 1, fall);
-        if (showEarth) showEarth = paintEarth(time, ec, er, lat, lon, sun, glare, detail);
+        if (showEarth) showEarth = paintEarth(time, ec, er, cam, detail);
       } else showEarth = last.earth;
+
+      // ---- what's drawn on the globe: where home is, the orbit you're in, the route ahead ----
+      const leaving = gate ? 1 - smooth(0, 0.1, p) : 1;
+      const wHome = opening && showEarth ? smooth(0.8, 1, t1) * (1 - smooth(0.05, 0.45, t2)) * leaving : 0;
+      const wRoute = opening && showEarth ? smooth(0.72, 1, t2) * leaving : 0;
+      const annOn = wHome > 0.004 || wRoute > 0.004;
+      if (annOn) {
+        const cr = Math.cos(cam.roll * RAD);
+        const sr = Math.sin(cam.roll * RAD);
+        const sl = Math.sin(cam.lat * RAD);
+        const cl = Math.cos(cam.lat * RAD);
+        /** A point on (or above) the globe, in screen pixels. `out` is true when the planet isn't in the way. */
+        const project = (lat: number, lon: number, alt = 0) => {
+          const sp = Math.sin(lat * RAD);
+          const cp = Math.cos(lat * RAD);
+          const dl = (lon - cam.lon) * RAD;
+          const mx0 = cp * Math.sin(dl);
+          const my0 = cl * sp - sl * cp * Math.cos(dl);
+          const z = sl * sp + cl * cp * Math.cos(dl);
+          const k = 1 + alt;
+          const qx = (mx0 * cr + my0 * sr) * k;
+          const qy = (-mx0 * sr + my0 * cr) * k;
+          return { x: vw / 2 + (ec[0] + qx * er) * vh, y: vh / 2 - (ec[1] + qy * er) * vh, z, out: z > 0 || qx * qx + qy * qy > 1 };
+        };
+        const trace = (pts: { lat: number; lon: number; alt?: number }[], lift = 0) => {
+          let dPath = "";
+          let pen = false;
+          for (const pt of pts) {
+            const q = project(pt.lat, pt.lon, (pt.alt ?? 0) + lift);
+            if (q.out) {
+              dPath += `${pen ? "L" : "M"}${q.x.toFixed(1)} ${q.y.toFixed(1)}`;
+              pen = true;
+            } else pen = false;
+          }
+          return dPath;
+        };
+
+        // the orbit, and you in it
+        ring.style.opacity = (wHome * 0.55).toFixed(3);
+        craft.style.opacity = "0";
+        if (wHome > 0.004) {
+          ring.setAttribute("d", trace(RING, 0.16));
+          const th = time * 0.09 + 0.6;
+          const inc = 51.6 * RAD;
+          const q = project(Math.asin(Math.sin(inc) * Math.sin(th)) / RAD, 38 + Math.atan2(Math.cos(inc) * Math.sin(th), Math.cos(th)) / RAD, 0.16);
+          if (q.out) {
+            craft.style.opacity = wHome.toFixed(3);
+            craft.style.transform = `translate3d(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px, 0)`;
+          }
+        }
+        // the legs of the journey
+        for (let i = 0; i < arcs.length; i++) {
+          arcs[i].style.opacity = glows[i].style.opacity = wRoute.toFixed(3);
+          if (wRoute > 0.004) {
+            const leg = trace(LEGS[i]);
+            arcs[i].setAttribute("d", leg);
+            glows[i].setAttribute("d", leg);
+          }
+        }
+        // the places: home shows in both views, the worlds only on the chart
+        for (let i = 0; i < marks.length; i++) {
+          const w = i === 0 ? Math.max(wHome, wRoute) : wRoute;
+          if (w <= 0.004) {
+            marks[i].style.opacity = "0";
+            continue;
+          }
+          const q = project(STOPS[i].lat, STOPS[i].lon);
+          marks[i].style.opacity = (w * smooth(0.03, 0.22, q.z)).toFixed(3);
+          marks[i].style.transform = `translate3d(${q.x.toFixed(1)}px, ${q.y.toFixed(1)}px, 0)`;
+          const flip = q.x > vw - 210;
+          if (marks[i].hasAttribute("data-flip") !== flip) marks[i].toggleAttribute("data-flip", flip);
+        }
+        if (marks[0].hasAttribute("data-compact") !== wRoute > 0.5) marks[0].toggleAttribute("data-compact", wRoute > 0.5);
+        const hot = aim ?? -1;
+        if (hot !== last.hot) {
+          marks.forEach((m, i) => m.toggleAttribute("data-hot", i === hot));
+          arcs.forEach((a, i) => a.toggleAttribute("data-hot", i + 1 === hot));
+          glows.forEach((a, i) => a.toggleAttribute("data-hot", i + 1 === hot));
+          last.hot = hot;
+        }
+      }
+      if (annOn !== last.ann) {
+        ann.style.opacity = annOn ? "1" : "0";
+        last.ann = annOn;
+      }
       if (showEarth !== last.earth) {
         earthCanvas.style.opacity = showEarth ? "1" : "0";
         last.earth = showEarth;
@@ -396,7 +656,11 @@ export default function Stage() {
     };
 
     gsap.ticker.add(tick);
-    return () => gsap.ticker.remove(tick);
+    return () => {
+      gsap.ticker.remove(tick);
+      window.removeEventListener(LOADER_DONE_EVENT, onIntro);
+      window.removeEventListener("resize", fitTitle);
+    };
   }, []);
 
   return (
@@ -412,20 +676,66 @@ export default function Stage() {
         );
       })}
 
+      {/* the name, behind the planet: the horizon cuts into it, the sunrise lights it */}
+      <div data-title className="stage-title">
+        <svg>
+          <defs>
+            <radialGradient id="title-sun" gradientUnits="userSpaceOnUse">
+              <stop offset="0" stopColor="#fffaf0" />
+              <stop offset=".07" stopColor="#ffe4b8" />
+              <stop offset=".2" stopColor="#ffb873" />
+              <stop offset=".38" stopColor="#d9794a" stopOpacity=".8" />
+              <stop offset=".62" stopColor="#7387cf" stopOpacity=".36" />
+              <stop offset="1" stopColor="#8fa8e8" stopOpacity=".14" />
+            </radialGradient>
+          </defs>
+          <text className="t-dark">{title}</text>
+        </svg>
+        <svg className="t-glow">
+          <text className="t-lit" fill="url(#title-sun)">
+            {title}
+          </text>
+        </svg>
+      </div>
+
       <canvas data-earth className="earth-gl" />
+
+      {/* drawn on the globe: home, the orbit you're in, and the route to every world */}
+      <div data-ann className="ann">
+        <svg>
+          <path data-ring className="ann-ring" />
+          {REALMS.slice(1).map((r) => (
+            <path key={r.id} data-glow className="ann-arc glow" style={{ stroke: r.ui[0] }} />
+          ))}
+          {REALMS.slice(1).map((r) => (
+            <path key={r.id} data-arc className="ann-arc dash" style={{ stroke: r.ui[0] }} />
+          ))}
+        </svg>
+        <i data-craft className="ann-craft" />
+        <div data-mark className="ann-mark ann-home">
+          <i className="ring" />
+          <i className="dot" />
+          <p>
+            <b>{home}</b>
+            Origin · {fmtCoord(ORIGIN.lat, ORIGIN.lon).replace(/\s+/, " ")}
+          </p>
+        </div>
+        {REALMS.slice(1).map((r, i) => (
+          <div key={r.id} data-mark className="ann-mark" style={{ ["--tint" as string]: r.ui[0] }}>
+            <i className="dot" />
+            <p>
+              <b>
+                0{i + 2} · {r.name}
+              </b>
+              {r.place.name}
+            </p>
+          </div>
+        ))}
+      </div>
 
       {/* what you meet on the way: the Moon, the space station, a jet, seabirds */}
       <div data-orbit className="orbit">
         <div data-moon className="orbit-moon" />
-        <div data-target className="orbit-target">
-          <i className="ring" />
-          <i className="ring ring-b" />
-          <i className="dot" />
-          <p>
-            <b>{REALMS[1].place.name}</b>
-            Splashdown · {Math.abs(REALMS[1].place.lat).toFixed(1)}°S {Math.abs(REALMS[1].place.lon).toFixed(1)}°W
-          </p>
-        </div>
         <div data-iss className="orbit-iss">
           <Station />
         </div>

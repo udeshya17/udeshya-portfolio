@@ -213,6 +213,7 @@ const WISPS = scatter<Cloud>(42, 8, (r) => ({ x: fx(-20 + r() * 100), y: fx(90 +
 const FLOCK = [[0, 0], [9, 5], [-9, 5], [18, 10], [-18, 10], [27, 16], [-25, 15]] as const;
 const FAR_BIRDS = scatter(43, 5, (r) => ({ x: fx(r() * 60), y: fx(r() * 30), delay: fx(-r()) }));
 
+const FAR_BALLOONS = scatter(44, 11, (r) => ({ x: fx(4 + r() * 92), y: fx(r() * 100), s: fx(0.5 + r() * 0.9), c: ["#ffb38a", "#ff8fa8", "#c9a8ff", "#ffd9a8"][Math.floor(r() * 4)], delay: fx(-r() * 9) }));
 const ENVELOPE = "M50 3C23 3 5 24 5 50c0 27 26 47 37 67h16c11-20 37-40 37-67C95 24 77 3 50 3Z";
 const BIRD = "M1 6Q4.5 0 8 5Q11.5 0 15 6";
 const FISH = "M0 6C6 0 16 0 22 6 16 12 6 12 0 6ZM21 6l8-5v10Z";
@@ -290,6 +291,12 @@ function Balloon({ id, a, b, className }: { id: string; a: string; b: string; cl
             <stop offset=".42" stopColor="#fff" stopOpacity="0" />
             <stop offset="1" stopColor="#1a0b2e" stopOpacity=".6" />
           </linearGradient>
+          {/* the burner: when it fires, the whole envelope lights up from inside */}
+          <radialGradient id={`${id}-g`} cx="50%" cy="96%" r="78%">
+            <stop offset="0" stopColor="#fff3c4" />
+            <stop offset=".3" stopColor="#ffb35c" stopOpacity=".85" />
+            <stop offset="1" stopColor="#ff7a3d" stopOpacity="0" />
+          </radialGradient>
         </defs>
         <g clipPath={`url(#${id}-c)`}>
           <rect width="100" height="122" fill={a} />
@@ -298,7 +305,9 @@ function Balloon({ id, a, b, className }: { id: string; a: string; b: string; cl
           <ellipse cx="50" cy="54" rx="10" ry="72" fill={b} />
           <rect y="92" width="100" height="5" fill="#fff" opacity=".28" />
           <rect width="100" height="122" fill={`url(#${id}-s)`} />
+          <rect className="lamp" width="100" height="122" fill={`url(#${id}-g)`} />
         </g>
+        <ellipse className="lamp flame" cx="50" cy="124" rx="3.4" ry="7" fill="#ffe9a8" />
         <path d="M43 117l3.5 15M57 117l-3.5 15M50 118v14" stroke="#2a1838" strokeWidth=".9" />
         <rect x="44.5" y="132" width="11" height="9" rx="1.6" fill="#3d2433" />
         <rect x="44.5" y="132" width="11" height="2.4" rx="1.2" fill="#5c3a48" />
@@ -480,13 +489,16 @@ function Sky() {
         <Balloon id="bl-c" a="#ff6b9a" b="#ffd0de" className="sk-b3" />
         <Balloon id="bl-d" a="#3fc7d6" b="#d4fbff" className="sk-b4" />
       </div>
-      <div className="sk-plane">
+      {/* far above, an airliner catches the sun; its contrail hangs behind it */}
+      <div className="sk-jet">
         <i />
-        <svg viewBox="0 0 64 48">
-          <path d="M2 22 62 2 40 46 30 30Z" fill="#fff" />
-          <path d="M62 2 30 30l-3 14 9-8" fill="#d6c2ea" />
-          <path d="M62 2 30 30" stroke="#b79fd6" strokeWidth=".8" />
-        </svg>
+        <b />
+      </div>
+      {/* and far off, more balloons than you can count: this is Cappadocia */}
+      <div className="sk-far w-par-1">
+        {FAR_BALLOONS.map((b, i) => (
+          <i key={i} style={vars({ left: `${b.x}%`, top: `${b.y}%`, "--s": b.s, "--c": b.c, animationDelay: `${b.delay}s` })} />
+        ))}
       </div>
       <div className="sk-layer w-par-3">
         {WISPS.map((c, i) => (

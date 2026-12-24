@@ -5,12 +5,26 @@ import type { SiteContent } from "@/lib/content/types";
 import About from "./sections/About";
 import Contact from "./sections/Contact";
 import Experience from "./sections/Experience";
+import FlightPlan from "./sections/FlightPlan";
 import { Process, Services, Testimonials } from "./sections/Extras";
 import Hero from "./sections/Hero";
 import Multiverse from "./sections/Multiverse";
 import Projects from "./sections/Projects";
 import Skills from "./sections/Skills";
 import { Gate, Realm } from "./world/Gate";
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+/** "Dec 2023" -> a timestamp. The earliest one is when the mission clock in the hero started. */
+function firstShipped(starts: string[]) {
+  const times = starts
+    .map((s) => {
+      const m = /([a-z]{3})[a-z]*\.?\s+(\d{4})/i.exec(s);
+      const month = m ? MONTHS.indexOf(m[1].toLowerCase()) : -1;
+      return m && month >= 0 ? Date.UTC(Number(m[2]), month, 1) : NaN;
+    })
+    .filter((t) => !Number.isNaN(t));
+  return times.length ? Math.min(...times) : null;
+}
 
 /**
  * The home page is a journey through five worlds (see world/realms.ts),
@@ -23,8 +37,9 @@ export default function Portfolio({ content, stats }: { content: SiteContent; st
   return (
     <main className="relative">
       <Realm index={0}>
-        <Hero profile={profile} />
+        <Hero profile={profile} since={firstShipped(content.experience.map((e) => e.start))} />
         <About profile={profile} stats={content.stats} education={content.education} current={content.experience[0]} />
+        <FlightPlan />
       </Realm>
 
       <Gate to={1} />
